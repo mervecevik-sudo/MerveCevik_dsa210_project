@@ -1,0 +1,16 @@
+# Private research data
+data/private/
+*_PRIVATE.csv
+*.zip
+export.xml
+_chat.txt
+WhatsApp Chat*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
