@@ -79,6 +79,23 @@ For Instagram processing, specify the last complete day as described in the [pip
 - Big life changes, seasonality, exams, travel, phone-carry habits and sleep can confound results.
 - Hypotheses and windows should be documented before further exploratory model choices.
 
+## Exploratory behavioral context
+
+The steps–WhatsApp association was negative on weekdays and weekends. The
+weekend difference was uncertain, and the annual estimates were similar.
+Daily profiles also varied across years, so calendar context matters when
+interpreting the clusters. These analyses leave the original hypotheses intact.
+
+Run all three analyses on generated data from the repository root after installing
+the requirements. Choose a fresh output folder each time.
+
+```bash
+python scripts/behavior_context.py --output-dir "$HOME/dsa210-context-demo"
+```
+
+See [Behavioral context](docs/BEHAVIORAL_CONTEXT.md) for the private CSV workflow,
+model specifications, cluster diagnostics, findings and limitations.
+
 ## Status
 
 **Work in progress.** Initial data preparation and exploratory comparisons have been drafted; the next steps are independent code review, disclosure-safe EDA notebooks, robustness checks, and a concise final presentation.
