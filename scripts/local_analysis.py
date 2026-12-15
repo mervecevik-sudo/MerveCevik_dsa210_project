@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import nbformat
 from tornado.web import HTTPError
 
-from daily_inputs import ROOT, InputError, private_daily
+from daily_inputs import ROOT, InputError, private_calendars
 
 NAME = 'Private_EDA.ipynb'
 
@@ -57,14 +57,50 @@ import matplotlib.pyplot as plt
 from IPython.display import display
 
 sys.path.insert(0, os.environ['DSA210_SCRIPTS'])
-from daily_inputs import private_daily
-from instagram_daily_pipeline import pair_by_cycle, FILES""")
-    load = nbformat.v4.new_code_cell("daily, audit = private_daily(os.environ['DSA210_DAILY'])")
+from daily_inputs import private_calendars
+from instagram_daily_pipeline import pair_by_cycle, FILES, monthly_centered_corr""")
+    load = nbformat.v4.new_code_cell("daily, audit, digital = private_calendars(os.environ['DSA210_DAILY'])")
     result = nbformat.v4.new_notebook(cells=[note, setup, cells['eda-labels'], load])
+    result.cells.append(nbformat.v4.new_markdown_cell('## Part I — The Invisible Cycle'))
     for number in range(4, 14):
         cell = cells[f'eda-{number}']
         cell.source = cell.source.replace('Synthetic ', 'Private ')
         result.cells.append(cell)
+    result.cells.append(nbformat.v4.new_markdown_cell("""## Part II — Scroll or Socialize?
+
+Use shared digital dates without conditioning on cycle timing. A recorded zero counts as an observation.
+Statistics use all complete pairs for each comparison. Plots require 25 paired days and hide bins
+with fewer than three days for privacy. Color indicates days per visible bin.
+Pearson r uses log(1 + count) centered within calendar month, following the existing exploratory method.
+A blank r means fewer than 25 paired days or insufficient within-month variation. These repeated days
+may be correlated. Logged actions do not measure scrolling time, and one chat covers only selected communication."""))
+    result.cells.append(nbformat.v4.new_code_cell("""rows = []
+fig, axes = plt.subplots(1, 2, figsize=(11, 4), layout='constrained')
+fig.suptitle('Private · WhatsApp and Instagram on shared days')
+for ax, col in zip(axes, ['instagram_likes', 'instagram_saves']):
+    pair = digital[['date', 'messages_sent', col]].dropna().copy()
+    x, y = pair[col], pair.messages_sent
+    r = None
+    if len(pair):
+        month = pair.date.dt.strftime('%Y-%m')
+        varies = pair.groupby(month)[[col, 'messages_sent']].nunique().gt(1).any()
+        if varies.all():
+            pair['date'] = pair.date.dt.strftime('%Y-%m-%d')
+            r = monthly_centered_corr(pair.to_dict('records'), col, 'messages_sent')['r']
+    image = ax.hexbin(x, y, gridsize=18, mincnt=3, cmap='viridis') if len(pair) >= 25 else None
+    if image is None or not image.get_array().size:
+        ax.set_axis_off()
+        ax.text(.5, .5, labels[col] + ' · Plot hidden for privacy', ha='center', transform=ax.transAxes)
+    else:
+        fig.colorbar(image, ax=ax, label='Days')
+    ax.set(xlabel=labels[col] + ' per day', ylabel='Outgoing messages per day')
+    rows.append({'Measure': labels[col], 'Paired days': len(pair),
+                 'Missing pairs on shared dates': len(digital) - len(pair),
+                 'IG mean': x.mean(), 'IG median': x.median(),
+                 'Messages mean': y.mean(), 'Messages median': y.median(),
+                 'Within-month r': np.nan if r is None else r})
+display(pd.DataFrame(rows).set_index('Measure').round(3))
+plt.show()"""))
     strip_outputs({'type': 'notebook', 'content': result})
     nbformat.validate(result)
     return result
@@ -74,7 +110,7 @@ def launch(directory):
     from jupyterlab.labapp import LabApp
 
     # Fail before opening a browser. Only fixed validation messages reach stderr.
-    private_daily(directory)
+    private_calendars(directory)
     with TemporaryDirectory(prefix='dsa210-') as temp:
         session = Path(temp).resolve()
         if any(p == ROOT or (p / '.git').exists() for p in (session, *session.parents)):

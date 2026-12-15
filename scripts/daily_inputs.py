@@ -82,7 +82,7 @@ def checked(frame, source):
     return x.sort_values('date')
 
 
-def assemble(health, chat, instagram):
+def _calendars(health, chat, instagram, *, require_overlap=True):
     h = checked(health, 'Health')
     w = checked(chat, 'WhatsApp')
     g = checked(instagram, 'Instagram')
@@ -100,16 +100,31 @@ def assemble(health, chat, instagram):
              'Partial days excluded': h.is_partial_day.sum(), 'Retained days': len(daily)}
     for source, table in [('WhatsApp', w), ('Instagram', g)]:
         matches = daily.date.isin(table.date).sum()
-        if not matches:
+        if require_overlap and not matches:
             raise InputError(f'{source}: no dates overlap completed Health days.')
         audit[source + ' absent dates'] = len(daily) - matches
         audit[source + ' rows outside retained dates'] = len(table) - matches
-    return daily, pd.Series(audit, name='Days')
+    # Part II uses digital coverage only, excluding explicitly incomplete days.
+    digital = w.merge(g, on='date', how='inner', validate='one_to_one')
+    partial = h.loc[h.is_partial_day.eq(1), 'date']
+    digital = digital.loc[~digital.date.isin(partial)].sort_values('date').reset_index(drop=True)
+    audit['WhatsApp and Instagram shared dates'] = len(digital)
+    audit['Shared dates on completed Health calendar'] = digital.date.isin(daily.date).sum()
+    return daily, pd.Series(audit, name='Days'), digital
+
+
+def assemble(health, chat, instagram):
+    return _calendars(health, chat, instagram)[:2]
 
 
 def private_daily(directory):
+    return private_calendars(directory, require_overlap=True)[:2]
+
+
+def private_calendars(directory, *, require_overlap=False):
+    """Only legacy Health-aligned callers require overlap with each source."""
     try:
-        return assemble(*load_private(directory))
+        return _calendars(*load_private(directory), require_overlap=require_overlap)
     except InputError:
         raise
     except Exception:

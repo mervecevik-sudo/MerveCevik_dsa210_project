@@ -11,7 +11,7 @@ from tornado.web import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from daily_inputs import InputError, SOURCES, private_daily
+from daily_inputs import InputError, SOURCES, private_daily, private_calendars
 from local_analysis import private_notebook, strip_outputs
 
 
@@ -123,8 +123,11 @@ def test_both_modes(daily_folder, monkeypatch, capsys):
             if cell.cell_type == 'code':
                 exec(cell.source, namespace)
         assert len(namespace['daily']) == size
-        # Only the five reviewed summaries should reach display(), never daily rows.
-        assert len(tables) == 5
+        # Only the reviewed summaries should reach display(), never daily rows.
+        assert len(tables) == (5 if nb is public else 6)
+        if nb is not public:
+            assert tables[-1]['Paired days'].eq(19).all()
+            assert tables[-1]['Within-month r'].isna().all()
         for table in tables:
             assert isinstance(table, pd.DataFrame)
             assert not {'date', 'cycle_start_date', 'cycle'} & set(table.columns)
@@ -192,3 +195,76 @@ def test_private_cells_have_no_exports_or_implicit_row_displays():
             result = tree.body[-1].value
             assert isinstance(result, ast.Call)
             assert ast.unparse(result.func) in {'display', 'plt.show'}
+
+
+def test_digital_calendar_independent_of_cycle_and_health_coverage(daily_folder):
+    path = daily_folder / SOURCES['Health'][0]
+    h = pd.read_csv(path)
+    h[['cycle_start_date', 'cycle_day']] = ''
+    h.iloc[:-3].to_csv(path, index=False)
+    daily, audit, digital = private_calendars(daily_folder)
+    assert daily.cycle_day.isna().all()
+    assert len(digital) == 19
+    assert digital.messages_sent.eq(0).any()
+    assert not digital.date.isin(h.loc[h.is_partial_day == 1, 'date'].map(pd.Timestamp)).any()
+    assert audit['Shared dates on completed Health calendar'] == 18
+    assert not {'steps', 'cycle_day', 'cycle_start_date'} & set(digital)
+
+
+@pytest.mark.parametrize('disjoint', [False, True])
+def test_private_digital_statistics(daily_folder, monkeypatch, disjoint):
+    import matplotlib.pyplot as plt
+    import IPython.display
+    dates = pd.date_range('2002-01-01' if disjoint else '2001-01-01', periods=60)
+    chat = pd.DataFrame({'date': dates, 'messages_sent': range(60)})
+    ig = pd.DataFrame({key: dates if key == 'date' else 0 for key in SOURCES['Instagram'][1]})
+    ig['instagram_likes'] = chat.messages_sent
+    ig.loc[0, 'instagram_likes'] = None
+    chat.to_csv(daily_folder / SOURCES['WhatsApp'][0], index=False)
+    ig.to_csv(daily_folder / SOURCES['Instagram'][0], index=False)
+    monkeypatch.setenv('DSA210_DAILY', str(daily_folder))
+    monkeypatch.setenv('DSA210_SCRIPTS', str(ROOT / 'scripts'))
+    monkeypatch.setattr(sys, 'path', sys.path.copy())
+    tables = []
+    monkeypatch.setattr(IPython.display, 'display', tables.append)
+    monkeypatch.setattr(plt, 'show', lambda: plt.close('all'))
+    namespace = {}
+    for cell in private_notebook().cells:
+        if cell.cell_type == 'code':
+            exec(cell.source, namespace)
+    summary = tables[-1]
+    if disjoint:
+        assert namespace['audit']['Shared dates on completed Health calendar'] == 0
+        assert namespace['daily'].partner_messages_sent.isna().all()
+        assert len(namespace['pairs']['steps']) == 1
+        assert not namespace['pairs']['instagram_likes'].size
+        with pytest.raises(InputError, match='overlap'):
+            private_daily(daily_folder)
+    assert list(summary['Paired days']) == ([59, 60] if disjoint else [58, 59])
+    assert summary.loc['Instagram likes', 'Within-month r'] == 1
+    assert pd.isna(summary.loc['Instagram saves', 'Within-month r'])
+
+
+def test_private_hexbin_thresholds(monkeypatch):
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from instagram_daily_pipeline import monthly_centered_corr
+
+    # 25 pairs for likes, 24 for saves. The two rare days must still affect means.
+    counts = [0] * 20 + [3] * 3 + [10] * 2
+    digital = pd.DataFrame({'date': pd.date_range('2001-01-01', periods=25),
+                            'messages_sent': counts, 'instagram_likes': counts,
+                            'instagram_saves': counts[:-1] + [None]})
+    labels = {'instagram_likes': 'Likes', 'instagram_saves': 'Saves'}
+    tables = []
+    monkeypatch.setattr(plt, 'show', lambda: None)
+    ns = dict(pd=pd, np=np, plt=plt, digital=digital, labels=labels,
+              monthly_centered_corr=monthly_centered_corr, display=tables.append)
+    exec(private_notebook().cells[-1].source, ns)
+    likes, saves = ns['axes']
+    assert sorted(likes.collections[0].get_array()) == [3, 20]
+    assert not saves.axison and not saves.collections
+    assert tables[0].loc['Likes', 'IG mean'] == round(29 / 25, 3)
+    assert tables[0].loc['Likes', 'Within-month r'] == 1
+    assert tables[0].loc['Saves', 'Paired days'] == 24
+    plt.close(ns['fig'])
