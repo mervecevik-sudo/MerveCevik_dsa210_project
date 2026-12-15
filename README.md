@@ -40,17 +40,18 @@ See [Preliminary results](docs/PRELIMINARY_RESULTS.md) for detailed estimates an
 | [`scripts/`](scripts/) | Reusable preprocessing and exploratory analysis scripts |
 | [`tests/`](tests/) | Tests using synthetic examples, no personal data |
 | [`docs/`](docs/) | Research blueprint, methods/course alignment, current preliminary results |
-| [`notebooks/`](notebooks/) | Notebook-based EDA and explanatory analysis *(in progress)* |
+| [`notebooks/`](notebooks/) | [Exploratory analysis](notebooks/01_exploratory_analysis.ipynb) with synthetic data |
 | [`figures/`](figures/) | User-approved disclosure-safe figures *(in progress)* |
 | [`data/README.md`](data/README.md) | Private-data handling and reproducibility limitations |
 
 ## Running the code locally
 
-The scripts require **private input files not included in the repository**. To install dependencies and run the available synthetic-data tests:
+The notebook and tests run on synthetic data. From the repository root, install dependencies, run the tests and open the notebook in JupyterLab.
 
 ```bash
 python -m pip install -r requirements.txt
 python -m pytest -q
+python -m jupyterlab notebooks/01_exploratory_analysis.ipynb
 ```
 
 To run preprocessing with local copies of *privacy-reduced* daily Health and WhatsApp tables:
@@ -62,7 +63,7 @@ python scripts/prepare_daily.py \
   --output data/private/merged_daily.csv
 ```
 
-The ignore rules are an additional safety layer, **not** a substitute for checking every staged file before commit. Never push raw archives or private CSVs.
+For Instagram processing, specify the last complete day as described in the [pipeline guide](docs/INSTAGRAM_PIPELINE.md). Git ignores CSV files by default, including compressed CSVs. The ignore rules are an additional safety layer, **not** a substitute for checking every staged file before commit. Never push raw archives or private CSVs.
 
 ## Limitations & research integrity
 

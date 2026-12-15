@@ -1,6 +1,11 @@
 # Private research data
 data/private/
-*_PRIVATE.csv
+data/raw/
+data/processed/
+outputs/private/
+*.[cC][sS][vV]
+*.[cC][sS][vV].*
+*_PRIVATE.json
 *.zip
 export.xml
 _chat.txt

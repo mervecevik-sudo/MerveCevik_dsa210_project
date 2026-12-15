@@ -47,8 +47,17 @@ def extract_timestamps(path, pattern):
 def read_csv_by_date(path):
     out = {}
     with open(path, newline='', encoding='utf-8') as f:
-        for r in csv.DictReader(f):
-            out[r['date']] = r
+        for line, r in enumerate(csv.DictReader(f), start=2):
+            key = r.get('date') or ''
+            try:
+                parsed = date.fromisoformat(key)
+            except ValueError:
+                raise ValueError(f'Invalid daily date at row {line}. Expected YYYY-MM-DD.') from None
+            if parsed.isoformat() != key:
+                raise ValueError(f'Expected YYYY-MM-DD at row {line}.')
+            if key in out:
+                raise ValueError(f'Duplicate daily date at row {line}. Review the input CSV.')
+            out[key] = r
     return out
 
 
@@ -145,9 +154,9 @@ def monthly_centered_corr(rows, x, y):
     return dict(n=len(xx), r=round(float(np.corrcoef(xarr, yarr)[0, 1]), 4))
 
 
-def main(insta_dir, health_csv, output_dir):
+def main(insta_dir, health_csv, output_dir, end_date: date):
     insta_dir = Path(insta_dir); output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    health = read_csv_by_date(health_csv)
     rng = np.random.default_rng(210)
     events = {}
     metadata = {}
@@ -155,35 +164,37 @@ def main(insta_dir, health_csv, output_dir):
         p = insta_dir / file_name
         if not p.is_file():
             raise FileNotFoundError(f'Missing {p}')
-        values = extract_timestamps(p, pattern)
+        values = [v for v in extract_timestamps(p, pattern) if v.date() <= end_date]
+        annual = Counter(v.year for v in values)
         events[col] = values
         metadata[col] = {
             'count': len(values),
             'first_date': min(values).date().isoformat() if values else None,
             'last_date': max(values).date().isoformat() if values else None,
-            'count_2025': sum(v.year == 2025 for v in values),
-            'count_2026': sum(v.year == 2026 for v in values),
+            **{f'count_{year}': annual[year] for year in sorted(annual)},
         }
     # Avoid overlap: saved_collections is not added to saved_posts; reel comments separate.
     counts = {col: Counter(v.date().isoformat() for v in entries) for col, entries in events.items()}
     all_dates = [t.date() for vs in events.values() for t in vs]
+    if not all_dates:
+        raise ValueError('No Instagram events on or before the selected end date.')
     start = min(all_dates)
-    # The extraction happened on 2026-12-14, which is only a partial day.
-    end = date(2026, 12, 13)
     insta_cols = ['date'] + list(FILES)
-    instagram_daily = [dict(date=d.isoformat(), **{col: counts[col][d.isoformat()] for col in FILES}) for d in daterange(start, end)]
-    write_csv(output_dir / 'instagram_daily_PRIVATE.csv', instagram_daily, insta_cols)
+    instagram_daily = [dict(date=d.isoformat(), **{col: counts[col][d.isoformat()] for col in FILES}) for d in daterange(start, end_date)]
 
-    health = read_csv_by_date(health_csv)
     integrated = []
     for r in instagram_daily:
         date_str = r['date']
-        if date_str not in health or date_str > end.isoformat():
+        if date_str not in health:
             continue
         h = health[date_str]
         if h.get('is_partial_day') == '1':
             continue
         integrated.append({**h, **r})
+    if not integrated:
+        raise ValueError('No completed Health dates overlap the Instagram calendar.')
+    output_dir.mkdir(parents=True, exist_ok=True)
+    write_csv(output_dir / 'instagram_daily_PRIVATE.csv', instagram_daily, insta_cols)
     merged_cols = list(dict.fromkeys(list(health[next(iter(health))].keys()) + insta_cols))
     write_csv(output_dir / 'integrated_daily_PRIVATE.csv', integrated, merged_cols)
 
@@ -195,7 +206,12 @@ def main(insta_dir, health_csv, output_dir):
         all_pairs += pairs
         test_results[outcome] = test_pairs(pairs, rng)
     q_outcomes = outcomes[:4]
-    qvalues = fdr_bh([test_results[x] for x in q_outcomes])
+    # Short windows may lack enough cycles for one or more planned tests.
+    p_results = [test_results[x] for x in q_outcomes]
+    if any(result['permutation_p'] is None for result in p_results):
+        qvalues = [None] * len(q_outcomes)
+    else:
+        qvalues = fdr_bh(p_results)
     for x, q in zip(q_outcomes, qvalues):
         test_results[x]['fdr_bh_q'] = q
     write_csv(output_dir / 'cycle_level_comparisons_PRIVATE.csv', all_pairs, ['cycle','outcome','early','middle','difference'])
@@ -214,7 +230,7 @@ def main(insta_dir, health_csv, output_dir):
     for col in FILES:
         coverage[col] = dict(nonzero_days=sum(int(r[col]) > 0 for r in integrated), total_days=len(integrated))
     year_coverage = {}
-    for yr in ['2024','2025','2026']:
+    for yr in sorted({row['date'][:4] for row in integrated}):
         r = [row for row in integrated if row['date'].startswith(yr)]
         year_coverage[yr] = {
             'days': len(r),
@@ -225,6 +241,7 @@ def main(insta_dir, health_csv, output_dir):
 
     summary = {
         'source': 'Only timestamp fields from Instagram HTML files and pre-existing private Health/WhatsApp daily table',
+        'analysis_end_date': end_date.isoformat(),
         'instagram_metadata': metadata,
         'integrated_start': integrated[0]['date'],
         'integrated_end': integrated[-1]['date'],
@@ -255,5 +272,7 @@ if __name__ == '__main__':
     parser.add_argument('--instagram-dir', required=True)
     parser.add_argument('--health-whatsapp', required=True)
     parser.add_argument('--output-dir', required=True)
+    parser.add_argument('--end-date', required=True, type=date.fromisoformat,
+                        help='Last confirmed complete Instagram day, inclusive (YYYY-MM-DD)')
     args=parser.parse_args()
-    main(args.instagram_dir, args.health_whatsapp, args.output_dir)
+    main(args.instagram_dir, args.health_whatsapp, args.output_dir, args.end_date)

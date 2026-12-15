@@ -2,10 +2,11 @@
 
 1. Keep original Meta HTML files in a separate private directory outside the Git repository. Need: `liked_posts.html`, `saved_posts.html`, `post_comments_1.html`, `reels_comments.html`, `liked_comments.html`.
 2. Have `dsa210_daily_merged_PRIVATE.csv` ready from the previous Health + WhatsApp pipeline.
-3. Run:
+3. Set the required `--end-date` to the last verified complete local day of Instagram coverage, inclusive. The example uses the original cutoff. For a new export, verify coverage first and choose a fresh private output directory. Days without events through the cutoff are filled with zeros. Daily Health/WhatsApp keys must be unique YYYY-MM-DD dates. Duplicate dates stop processing before any files are written.
 
 ```bash
 python scripts/instagram_daily_pipeline.py \
+  --end-date 2026-12-13 \
   --instagram-dir /path/to/private/instagram_html \
   --health-whatsapp /path/to/private/dsa210_daily_merged_PRIVATE.csv \
   --output-dir /path/to/private/analysis
@@ -15,7 +16,9 @@ python scripts/instagram_regression_plots.py \
   --output-dir /path/to/private/analysis
 ```
 
-The outputs are `instagram_daily_PRIVATE.csv` (full historical daily archive), `integrated_daily_PRIVATE.csv` (861 matched daily observations), `cycle_level_comparisons_PRIVATE.csv`, `exploratory_summary_PRIVATE.json`, and aggregated PNG profiles.
+The outputs are `instagram_daily_PRIVATE.csv` (daily counts through the cutoff), `integrated_daily_PRIVATE.csv` (matched complete days, 861 in the original analysis), `cycle_level_comparisons_PRIVATE.csv`, `exploratory_summary_PRIVATE.json`, and aggregated PNG profiles.
+
+The cutoff also applies to event metadata. Annual event keys appear for years with events. If any of the four planned tests has fewer than five eligible cycles, all four adjusted q-values remain unavailable to preserve the planned comparison family.
 
 ### Privacy and data definitions
 
