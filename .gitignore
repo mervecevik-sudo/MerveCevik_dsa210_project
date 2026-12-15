@@ -3,6 +3,7 @@ data/private/
 data/raw/
 data/processed/
 outputs/private/
+Private_EDA.ipynb
 *.[cC][sS][vV]
 *.[cC][sS][vV].*
 *_PRIVATE.json

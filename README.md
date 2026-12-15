@@ -54,6 +54,12 @@ python -m pytest -q
 python -m jupyterlab notebooks/01_exploratory_analysis.ipynb
 ```
 
+For **private daily analysis**, follow the [Mac setup and CSV schema guide](docs/LOCAL_ANALYSIS.md). The tracked notebook stays synthetic. The opt-in launcher opens a temporary JupyterLab notebook outside Git and removes outputs on save.
+
+```bash
+python scripts/local_analysis.py --private-dir "$HOME/DSA210-private/daily"
+```
+
 To run preprocessing with local copies of *privacy-reduced* daily Health and WhatsApp tables:
 
 ```bash

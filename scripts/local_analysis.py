@@ -1,0 +1,104 @@
+"""Launch a temporary, output-stripped JupyterLab session for daily CSVs."""
+import argparse
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import nbformat
+from tornado.web import HTTPError
+
+from daily_inputs import ROOT, InputError, private_daily
+
+NAME = 'Private_EDA.ipynb'
+
+
+def strip_outputs(model, path='', **kwargs):
+    """Reject unsafe saves. Jupyter logs ordinary exceptions and continues saving."""
+    try:
+        if model['type'] != 'notebook':
+            if str(path).lower().endswith('.ipynb'):
+                raise ValueError('Notebook saved as an ordinary file')
+            return
+        notebook = model['content']
+        _clear_outputs(notebook)
+        if notebook.get('metadata') or any(
+            cell.get('metadata') or cell.get('attachments') or cell.get('outputs')
+            or cell.get('execution_count') is not None for cell in notebook['cells']
+        ):
+            raise ValueError('Incomplete cleanup')
+    except Exception:
+        # HTTPError stops the write. Never expose the offending cell or exception.
+        raise HTTPError(500, 'Private notebook save rejected: cleanup failed.') from None
+
+
+def _clear_outputs(notebook):
+    notebook['metadata'] = {}
+    for cell in notebook['cells']:
+        cell['metadata'] = {}
+        cell.pop('attachments', None)
+        if cell['cell_type'] == 'code':
+            cell['outputs'] = []
+            cell['execution_count'] = None
+
+
+def private_notebook():
+    """Reuse the reviewed analysis cells without copying the synthetic fixture."""
+    public = nbformat.read(ROOT / 'notebooks/01_exploratory_analysis.ipynb', as_version=4)
+    cells = {cell.id: cell for cell in public.cells}
+    note = nbformat.v4.new_markdown_cell(
+        '# The Invisible Rhythms · Private daily analysis\n'
+        'Run all cells in order. View results here only. Do not export, copy, or share. '
+        'The server clears outputs on save. Close the tab and shut down the server when done.')
+    setup = nbformat.v4.new_code_cell("""import os
+import sys
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from IPython.display import display
+
+sys.path.insert(0, os.environ['DSA210_SCRIPTS'])
+from daily_inputs import private_daily
+from instagram_daily_pipeline import pair_by_cycle, FILES""")
+    load = nbformat.v4.new_code_cell("daily, audit = private_daily(os.environ['DSA210_DAILY'])")
+    result = nbformat.v4.new_notebook(cells=[note, setup, cells['eda-labels'], load])
+    for number in range(4, 14):
+        cell = cells[f'eda-{number}']
+        cell.source = cell.source.replace('Synthetic ', 'Private ')
+        result.cells.append(cell)
+    strip_outputs({'type': 'notebook', 'content': result})
+    nbformat.validate(result)
+    return result
+
+
+def launch(directory):
+    from jupyterlab.labapp import LabApp
+
+    # Fail before opening a browser. Only fixed validation messages reach stderr.
+    private_daily(directory)
+    with TemporaryDirectory(prefix='dsa210-') as temp:
+        session = Path(temp).resolve()
+        if any(p == ROOT or (p / '.git').exists() for p in (session, *session.parents)):
+            raise InputError('Choose a system temporary directory outside Git.')
+        nbformat.write(private_notebook(), session / NAME)
+        os.environ['DSA210_DAILY'] = str(Path(directory).expanduser().resolve())
+        os.environ['DSA210_SCRIPTS'] = str(ROOT / 'scripts')
+        # Use a dedicated server, even if another Lab instance is running.
+        server = LabApp.initialize_server(argv=[
+            f'--ServerApp.root_dir={session}', '--ServerApp.ip=127.0.0.1',
+            '--ServerApp.log_level=ERROR',
+        ])
+        if Path(server.root_dir).resolve() != session:
+            raise InputError('Unable to isolate the temporary notebook.')
+        server.default_url = f'/lab/tree/{NAME}'
+        server.contents_manager.pre_save_hook = strip_outputs
+        server.start()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--private-dir', required=True, help='Absolute daily CSV folder outside Git')
+    args = parser.parse_args()
+    try:
+        launch(args.private_dir)
+    except InputError as error:
+        parser.exit(1, f'{error}\n')
